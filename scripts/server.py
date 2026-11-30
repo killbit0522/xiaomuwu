@@ -1500,7 +1500,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         request_path = urlsplit(self.path).path
         if request_path == "/assets/catalog.json":
-            self.send_header("Cache-Control", "private, no-cache, max-age=0, must-revalidate")
+            self.send_header("Cache-Control", "private, max-age=60, stale-while-revalidate=300")
         elif request_path.startswith("/read/"):
             # Reader responses set their own private cache policy and ETag.
             pass
