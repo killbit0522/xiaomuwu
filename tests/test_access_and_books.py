@@ -193,7 +193,7 @@ class BookAccessIntegrationTests(unittest.TestCase):
         with urllib.request.urlopen(request) as response:
             etag = response.headers.get("ETag")
             self.assertEqual(response.headers.get("Content-Encoding"), "gzip")
-            self.assertIn("no-cache", response.headers.get("Cache-Control", ""))
+            self.assertIn("max-age=60", response.headers.get("Cache-Control", ""))
             self.assertIn("Content-Security-Policy", response.headers)
             self.assertNotIn("Python", response.headers.get("Server", ""))
             self.assertEqual(gzip.decompress(response.read()), self.catalog_bytes)
