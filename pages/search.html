@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script src="../browser-compat.js?v=20261024-1"></script>
-    <script src="../shelf-store.js?v=20261025-1"></script>
+    <script src="../shelf-store.js?v=20261210"></script>
     <title>找书</title>
     <style id="theme-vars">
 /* ==========================================================================
@@ -1059,7 +1059,7 @@ h1, h2, h3, h4 {
             </div>
           </div>
 
-          <div class="sm-filters" hidden aria-hidden="true">
+          <div class="sm-filters">
             <div class="sm-field">
               <label class="sm-label" for="search-section">目录</label>
               <select id="search-section" name="section" class="sm-select">
@@ -1070,7 +1070,7 @@ h1, h2, h3, h4 {
             </div>
 
             <div class="sm-field">
-              <label class="sm-label" for="search-dynasty">格式</label>
+              <label class="sm-label">作者 <input id="author-filter" type="search" placeholder="输入作者名"></label><label class="sm-label">更新于此日期起 <input id="date-filter" type="date"></label><label class="sm-label" for="search-dynasty">格式</label>
               <select id="search-dynasty" name="format" class="sm-select">
                 <option value="不限">不限</option>
                 <option value="txt">TXT</option>
@@ -1099,7 +1099,7 @@ h1, h2, h3, h4 {
           <span class="sm-count" id="catalog-status">正在载入本机书目…</span>
         </div>
 
-        <div id="search-empty" class="sm-empty">正在载入书目…</div>
+        <details class="download-history" hidden><summary>下载记录与剩余次数</summary><p role="status"></p><ol></ol><button type="button">刷新记录</button></details><div id="search-empty" class="sm-empty">正在载入书目…</div>
 
         <div id="search-results" class="sm-list" hidden>
           <p id="search-summary" class="sm-summary" hidden></p>
@@ -1241,7 +1241,7 @@ h1, h2, h3, h4 {
       var downloadId=makeDownloadId(),downloadPending=false;
       badge.href = bookUrl(book,downloadId);
       badge.setAttribute('download', '');
-      badge.textContent = '下载';
+      badge.textContent = '下载（1 次）';
       badge.addEventListener('click', function (event) { if(downloadPending){event.preventDefault();return}downloadPending=true;badge.setAttribute('aria-disabled','true');badge.textContent='正在下载…';logEvent('download', book.title);window.setTimeout(function(){downloadPending=false;downloadId=makeDownloadId();badge.href=bookUrl(book,downloadId);badge.textContent='下载';badge.removeAttribute('aria-disabled')},30000); });
       actions.appendChild(badge);
     } else if (accessMode === 'reader' && ['txt','pdf','docx','epub','zip'].indexOf(String(book.format).toLowerCase()) >= 0) {
@@ -1295,13 +1295,14 @@ h1, h2, h3, h4 {
     filtered.slice(start, start + pageSize).forEach(function (book) { cardsEl.appendChild(renderCard(book)); });
     titleEl.textContent = keyword.value.trim() ? '检索结果 · ' + keyword.value.trim() : '全部书目';
     statusEl.textContent = '找到 ' + filtered.length + ' 本 · 共收录 ' + books.length + ' 个文件';
-    summaryEl.textContent = keyword.value.trim() ? '已搜索全部目录和全部格式 · 每页显示 ' + pageSize + ' 本' : '全部书目 · 每页显示 ' + pageSize + ' 本';
+    summaryEl.textContent = keyword.value.trim() ? '已按当前条件检索 · 每页显示 ' + pageSize + ' 本' : '全部书目 · 每页显示 ' + pageSize + ' 本';
     summaryEl.hidden = false;
     listEl.hidden = filtered.length === 0;
     emptyEl.hidden = filtered.length !== 0;
     emptyEl.replaceChildren();
     if (books.length) {
       emptyEl.appendChild(document.createTextNode('本地书库没有找到匹配结果。'));
+      var requestLink=document.createElement('a');requestLink.href='./request.html';requestLink.textContent='登记缺书';emptyEl.appendChild(requestLink);
       if (keyword.value.trim()) {
         var external = document.createElement('a'); external.className = 'sm-btn sm-btn-ghost'; external.href = externalFallbackUrl(keyword.value.trim()); external.textContent = '去公开书源联网查找'; external.style.marginLeft = '12px'; emptyEl.appendChild(external);
       }
@@ -1309,6 +1310,9 @@ h1, h2, h3, h4 {
     renderPager();
   }
 
+  var authorFilter=document.getElementById('author-filter'), dateFilter=document.getElementById('date-filter');
+  authorFilter.oninput=applyFilters;
+  dateFilter.onchange=applyFilters;
   function applyFilters() {
     var rawQuery = keyword.value.trim();
     var terms = rawQuery.split(/\s+/).map(normalizeSearch).filter(Boolean);
@@ -1318,7 +1322,8 @@ h1, h2, h3, h4 {
       var inFormat = format.value === '不限' || formatGroup(book.format) === format.value;
       // A typed title search always covers the complete local library.  The
       // directory/format controls are useful only while browsing without text.
-      return matchesQuery(book) && (terms.length || (inSection && inFormat));
+      var author=book.author || (String(book.searchablePath).match(/作者[：:]\s*([^/]+)/)||[])[1] || '';
+      return matchesQuery(book) && inFormat && inSection && normalizeSearch(author).includes(normalizeSearch(authorFilter.value)) && (!dateFilter.value || String(book.modifiedAt||'').slice(0,10)>=dateFilter.value);
     });
     if (terms.length) {
       filtered.sort(function(a,b){
@@ -1417,7 +1422,7 @@ h1, h2, h3, h4 {
   if (resetBtn) {
     resetBtn.addEventListener('click', function () {
       keyword.value = '';
-      section.value = '全部';
+      section.value = '全部';authorFilter.value='';dateFilter.value='';
       format.value = '不限';
       applyFilters();
       keyword.focus();
@@ -1431,5 +1436,5 @@ h1, h2, h3, h4 {
 })();
 </script>
 <script src="../site-preferences.js?v=20261121-xhs-direct-6tv9L6vuINX"></script>
-</body>
+<script src="../download-history.js"></script></body>
 </html>

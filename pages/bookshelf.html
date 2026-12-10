@@ -6,7 +6,7 @@
   <script src="../browser-compat.js?v=20261024-1"></script>
   <title>小木屋 · 我的书架</title>
   <link rel="stylesheet" href="../site-preferences.css?v=20261109-winter-preview15">
-  <script src="../shelf-store.js?v=20261025-1"></script>
+  <script src="../shelf-store.js?v=20261210"></script>
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;color:#26231f;font-family:serif;background:#d8d4cb url('../assets/bookshelf-bg.webp') center/cover fixed}
@@ -22,4 +22,14 @@
 </head>
 <body><div class="veil"><main class="wrap"><header class="head"><div><p>生命流逝里寻找</p><h1>我的书架</h1></div><a href="./search.html">继续找书 →</a></header><section id="shelf" class="shelf"></section></main></div>
 <script>(function(){var root=document.getElementById('shelf');function localBooks(){try{var items=JSON.parse(localStorage.getItem('xiaomuwu-shelf')||'[]');return Array.isArray(items)?items:[]}catch(e){return []}}function show(books){root.replaceChildren();if(!books.length){root.className='empty';root.textContent='书架还是空的，可以在找书页面把书加入书架。';return}root.className='shelf';books.forEach(function(book){var card=document.createElement('article');card.className='book';var h=document.createElement('h2');h.textContent='《'+book.title+'》';h.title=book.title;var p=document.createElement('p');p.textContent=book.category||'未分类';p.title=book.category||'未分类';var a=document.createElement('a');a.textContent='开始阅读';var readerParams={p:book.searchablePath,title:book.title,format:book.format||'txt',return:'/pages/bookshelf.html'};if(book.onlineId){readerParams.onlineId=book.onlineId;readerParams.source=book.source||'';readerParams.sourceUrl=book.sourceUrl||''}a.href='./reader.html?'+new URLSearchParams(readerParams);var del=document.createElement('button');del.type='button';del.textContent='移出书架';del.onclick=function(){books=books.filter(function(x){return x.searchablePath!==book.searchablePath});try{localStorage.setItem('xiaomuwu-shelf',JSON.stringify(books));card.remove();if(!books.length){root.className='empty';root.textContent='书架还是空的，可以在找书页面把书加入书架。'}}catch(e){del.textContent='移除失败，请重试'}};card.append(h,p,a,del);root.appendChild(card)})}fetch('/api/access',{cache:'no-store'}).then(function(r){return r.json()}).then(function(a){if(!a.ok||a.cardType!=='reader'){root.className='empty';root.textContent='书架仅供有效阅读卡使用。';return}return (window.cabinShelfReady||Promise.resolve()).then(function(){show(localBooks())})}).catch(function(){root.className='empty';root.textContent='书架载入失败，请检查网络后重试。'})})();</script>
-<script src="../site-preferences.js?v=20261121-xhs-direct-6tv9L6vuINX"></script><script src="../recent-reading.js?v=20261001-1"></script></body></html>
+<script src="../site-preferences.js?v=20261121-xhs-direct-6tv9L6vuINX"></script><script src="../recent-reading.js?v=20261001-1"></script><details><summary>换设备恢复书架和阅读进度</summary><p>在原设备保存恢复码，再在新设备输入。持码者可查看你的书架和阅读进度，请私下保存。</p><button id="show-code">显示我的恢复码</button> <output id="shelf-code"></output><p><label>原设备恢复码 <input id="restore-code" autocomplete="off"></label> <button id="use-code">恢复</button></p><p id="restore-status" role="status"></p></details>
+<script>
+document.getElementById('show-code').onclick=function(){document.getElementById('shelf-code').textContent=localStorage.getItem('xiaomuwu-shelf-device')};
+document.getElementById('use-code').onclick=async function(){
+ var code=document.getElementById('restore-code').value.trim(),status=document.getElementById('restore-status');
+ if(!/^[a-f0-9]{32}$/.test(code)){status.textContent='请输入完整的 32 位恢复码';return}
+ try{var r=await fetch('/api/shelf',{headers:{'X-Shelf-Device':code},cache:'no-store'});if(!r.ok)throw Error();var data=await r.json();if(!data.exists){status.textContent='没有找到对应的云端记录';return}
+ if(!confirm('将本机书架合并到该恢复码对应的书架？'))return;
+ localStorage.setItem('xiaomuwu-shelf-device',code);location.reload()}catch(e){status.textContent='恢复失败，请检查阅读卡和网络'}
+};
+</script></body></html>

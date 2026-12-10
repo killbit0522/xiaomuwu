@@ -64,18 +64,18 @@ test('new-book notice uses the update endpoint and limits the message to two boo
   assert.match(preferences,/data\.items\.slice\(0,2\)/);
   assert.match(preferences,/xiaomuwu-last-update-notice/);
 });
-test('catalog and search always revalidate the book index after uploads', () => {
+test('catalog and search use the server cache policy for the book index', () => {
   for (const page of ['pages/catalog.html','pages/search.html']) {
-    assert.match(fs.readFileSync(page,'utf8'), /catalog\.json', \{ cache: 'no-cache'/);
+    assert.match(fs.readFileSync(page,'utf8'), /catalog\.json', \{ cache: 'default'/);
   }
 });
 test('typed search covers every directory and supports direct page jumps', () => {
   const search=fs.readFileSync('pages/search.html','utf8');
-  assert.match(search,/return matchesQuery\(book\) && \(terms\.length \|\| \(inSection && inFormat\)\)/);
+  assert.match(search,/return matchesQuery\(book\) && inFormat && inSection/);
   assert.match(search,/title===whole/);
   assert.match(search,/title\.length-whole\.length/);
   assert.match(search,/aria-label', '跳转页码'/);
-  assert.match(search,/sm-filters" hidden/);
+  assert.doesNotMatch(search,/sm-filters" hidden/);
 });
 test('catalog categories support collapse and half-screen browsing', () => {
   const catalog=fs.readFileSync('pages/catalog.html','utf8');
@@ -187,7 +187,7 @@ test('shelf data is backed up locally and synced per device across reader cards'
   assert.match(shelf,/X-Shelf-Device/);
   assert.match(shelf,/cabinShelfReady/);
   for (const page of ['pages/search.html','pages/online-search.html','pages/reader.html','pages/bookshelf.html']) {
-    assert.match(fs.readFileSync(page,'utf8'),/shelf-store\.js\?v=20261025-1/);
+    assert.match(fs.readFileSync(page,'utf8'),/shelf-store\.js\?v=20261210/);
   }
 });
 function saveContext() {
@@ -211,7 +211,7 @@ test('delayed save rechecks restoration guard', () => {
 });
 function loadContext(code) {
   const scheduled=[];
-  const ctx={window:{AbortController},status:{append(){}},src:'/read/test',onlineId:'',AbortController,clearTimeout(){},setTimeout(fn,delay){scheduled.push(delay);return 1;},fetch:async()=>({ok:false,status:code}),document:{createElement(){return {};},createTextNode(){return {};},dispatchEvent(){}},CustomEvent:class{},bookTitle:'测试',path:'test',renderText(){throw Error('unexpected render');}};
+  const ctx={feedbackButton(){return {}},window:{AbortController},status:{append(){}},src:'/read/test',onlineId:'',AbortController,clearTimeout(){},setTimeout(fn,delay){scheduled.push(delay);return 1;},fetch:async()=>({ok:false,status:code}),document:{createElement(){return {};},createTextNode(){return {};},dispatchEvent(){}},CustomEvent:class{},bookTitle:'测试',path:'test',renderText(){throw Error('unexpected render');}};
   vm.createContext(ctx);vm.runInContext(loader,ctx);return {ctx,scheduled};
 }
 test('permission and missing-file failures do not retry automatically', async () => {

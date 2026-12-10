@@ -32,7 +32,7 @@
   if (window.__xiaomuwuShelfBackup) return;
   window.__xiaomuwuShelfBackup = true;
 
-  var original = Storage.prototype.setItem, syncQueue = Promise.resolve(), syncTimer;
+  var original = Storage.prototype.setItem, syncQueue = Promise.resolve();
   function sendDelta(previous, next) {
     var before = new Map(unique(previous).map(function (book) { return [book.searchablePath, book]; }));
     var after = new Map(unique(next).map(function (book) { return [book.searchablePath, book]; }));
@@ -54,9 +54,9 @@
     original.call(this, key, value);
     if (key !== primary) return;
     try { original.call(this, backup, value); } catch (_) {}
-    clearTimeout(syncTimer);
+
     var next = parse(value);
-    syncTimer = setTimeout(function () { sendDelta(previous, next); }, 120);
+    sendDelta(previous, next);
   };
 
   window.cabinShelfReady = fetch('/api/shelf', { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Shelf-Device': deviceKey } })
@@ -65,8 +65,9 @@
       if (!data || !Array.isArray(data.items)) return;
       var local = parse(localStorage.getItem(primary));
       var merged = unique(local.concat(data.items));
-      if (JSON.stringify(merged) !== JSON.stringify(local)) localStorage.setItem(primary, JSON.stringify(merged));
-      else sendDelta(data.items, merged);
+      original.call(localStorage, primary, JSON.stringify(merged));
+      original.call(localStorage, backup, JSON.stringify(merged));
+      sendDelta(data.items, merged);
       return new Promise(function (resolve) { setTimeout(resolve, 140); }).then(function () { return syncQueue; });
     }).catch(function () {});
 })();

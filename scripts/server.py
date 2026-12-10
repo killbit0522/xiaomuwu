@@ -616,6 +616,19 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             body = self.rfile.read(length)
             if len(body) != length:
                 self.send_json(400, {"ok": False, "message": "文件传输不完整，请重试"}); return
+            if filename.lower().endswith(".txt") and not body.strip(b" \r\n\t\x00").removeprefix(b"\xef\xbb\xbf").strip():
+                self.send_json(400, {"ok": False, "message": "文本没有正文"}); return
+            suffix = Path(filename).suffix.lower()
+            if suffix == ".pdf" and b"%PDF-" not in body[:1024]:
+                self.send_json(400, {"ok": False, "message": "文件缺少 PDF 标识，请检查原文件"}); return
+            if suffix in (".zip", ".epub", ".docx"):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                        required = {".epub": "META-INF/container.xml", ".docx": "word/document.xml"}.get(suffix)
+                        if required:
+                            archive.getinfo(required)
+                except (zipfile.BadZipFile, KeyError):
+                    self.send_json(400, {"ok": False, "message": "文件结构与所选格式不符，请检查后重新上传"}); return
             expected_hash = self.headers.get('X-Content-SHA256', '')
             if expected_hash and hashlib.sha256(body).hexdigest() != expected_hash:
                 self.send_json(400, {"ok": False, "message": "文件校验失败，请重试"}); return
@@ -781,6 +794,22 @@ class LibraryHandler(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
             self.send_error(400)
             return
+        if api_path == "/api/reader-position":
+            device = self.headers.get("X-Shelf-Device", "")
+            info = self.access_info()
+            if not info or info["card_type"] != "reader" or not re.fullmatch(r"[a-f0-9]{32}", device):
+                self.send_json(403, {"ok": False}); return
+            book = payload.get("book") if isinstance(payload, dict) else None
+            if not isinstance(book, str) or not 1 <= len(book) <= 2000:
+                self.send_json(400, {"ok": False}); return
+            state = payload.get("state")
+            with open_database(self.db_path) as db:
+                if state is not None:
+                    if not isinstance(state, dict) or type(state.get("updated")) != int or not 0 < state["updated"] < 2**53 or len(json.dumps(state)) > 512:
+                        self.send_json(400, {"ok": False}); return
+                    db.execute("INSERT INTO reader_positions VALUES(?,?,?,?) ON CONFLICT(device,book) DO UPDATE SET state=excluded.state,updated=excluded.updated WHERE excluded.updated>reader_positions.updated", (device,book,json.dumps(state),state["updated"]))
+                row = db.execute("SELECT state FROM reader_positions WHERE device=? AND book=?", (device,book)).fetchone()
+            self.send_json(200, {"state": json.loads(row[0]) if row else None}); return
         if api_path == "/api/events":
             event_type = str(payload.get("type", ""))
             if event_type not in ("visit", "search", "download", "reading_error", "reading_feedback"):
@@ -821,6 +850,13 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             with open_database(self.db_path) as db:
                 deleted = db.execute(f"DELETE FROM reviews WHERE id IN ({placeholders})", ids).rowcount
             self.send_json(200, {"ok": True, "deleted": deleted}); return
+        if api_path == "/api/admin/requests/restore":
+            if not self.has_admin_access(): self.send_json(403, {"ok": False}); return
+            with open_database(self.db_path) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS deleted_requests AS SELECT * FROM book_requests WHERE 0")
+                count = db.execute("INSERT INTO book_requests(title,author,edition,section,purpose,contact,note,visitor,created_at) SELECT title,author,edition,section,purpose,contact,note,visitor,created_at FROM deleted_requests ORDER BY id").rowcount
+                db.execute("DELETE FROM deleted_requests")
+            self.send_json(200, {"restored": count}); return
         if api_path == "/api/admin/requests/delete":
             if not self.has_admin_access(): self.send_json(403, {"ok": False}); return
             ids = payload.get("ids", [])
@@ -829,6 +865,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             if not ids: self.send_json(400, {"ok": False, "message": "请先选择登记"}); return
             placeholders = ",".join("?" for _ in ids)
             with open_database(self.db_path) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS deleted_requests AS SELECT * FROM book_requests WHERE 0")
+                db.execute(f"INSERT INTO deleted_requests SELECT * FROM book_requests WHERE id IN ({placeholders})", ids)
                 deleted = db.execute(f"DELETE FROM book_requests WHERE id IN ({placeholders})", ids).rowcount
             self.send_json(200, {"ok": True, "deleted": deleted}); return
         if api_path == "/api/admin/announcement":
@@ -1144,6 +1182,12 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             except (OSError, ValueError, TypeError):
                 self.send_json(200, {"weekStart": "", "refreshAt": "", "items": []})
             return
+        if request_path == "/api/download-history":
+            with open_database(self.db_path) as db:
+                card = db.execute("SELECT c.id,c.remaining FROM access_cards c JOIN download_sessions s ON c.id=s.card_id WHERE s.token=? AND c.active=1 AND c.card_type='download'", (self.download_session(),)).fetchone()
+                if not card: self.send_json(403, {"ok": False}); return
+                rows = db.execute("SELECT book_path,created_at FROM download_clicks WHERE card_id=? AND state='completed' ORDER BY id DESC LIMIT 30", (card[0],)).fetchall()
+            self.send_json(200, {"remaining": card[1], "items": [dict(title=Path(r[0]).name,time=r[1]) for r in rows]}); return
         if request_path == "/api/shelf":
             info = self.access_info()
             if not info or info["card_type"] != "reader":
@@ -1153,11 +1197,12 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "message": "设备标识无效"}); return
             with open_database(self.db_path) as db:
                 row = db.execute("SELECT books_json FROM reader_shelves WHERE device_key=?", (device_key,)).fetchone()
+                position_exists = False if row else db.execute("SELECT 1 FROM reader_positions WHERE device=? LIMIT 1", (device_key,)).fetchone()
             try:
                 items = json.loads(row[0]) if row else []
             except (ValueError, TypeError):
                 items = []
-            self.send_json(200, {"ok": True, "items": items if isinstance(items, list) else []}); return
+            self.send_json(200, {"ok": True, "exists": bool(row or position_exists), "items": items if isinstance(items, list) else []}); return
         if request_path == "/api/online/search":
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
             try:
@@ -1683,6 +1728,7 @@ def main():
         db.execute("CREATE TABLE IF NOT EXISTS download_reservations(id INTEGER PRIMARY KEY, card_id INTEGER NOT NULL, token TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(card_id) REFERENCES access_cards(id))")
         db.execute("CREATE TABLE IF NOT EXISTS download_clicks(id INTEGER PRIMARY KEY, card_id INTEGER NOT NULL, token TEXT NOT NULL, click_id TEXT NOT NULL, book_path TEXT NOT NULL, reservation_id INTEGER NOT NULL, state TEXT NOT NULL, active_count INTEGER NOT NULL DEFAULT 1, succeeded INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(token,click_id))")
         db.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS reader_positions(device TEXT,book TEXT,state TEXT,updated INTEGER,PRIMARY KEY(device,book))")
         db.execute("CREATE TABLE IF NOT EXISTS reader_shelves(device_key TEXT PRIMARY KEY, books_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)")
         columns = {row[1] for row in db.execute("PRAGMA table_info(access_cards)")}
         if "card_type" not in columns: db.execute("ALTER TABLE access_cards ADD COLUMN card_type TEXT NOT NULL DEFAULT 'download'")

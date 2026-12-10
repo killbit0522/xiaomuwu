@@ -67,6 +67,7 @@ class BookAccessIntegrationTests(unittest.TestCase):
             db.execute("CREATE TABLE community_posts(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
             db.execute("CREATE TABLE community_comments(id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, body TEXT NOT NULL, visitor TEXT NOT NULL DEFAULT '', display_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
             db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("CREATE TABLE reader_positions(device TEXT,book TEXT,state TEXT,updated INTEGER,PRIMARY KEY(device,book))")
             db.execute("CREATE TABLE reader_shelves(device_key TEXT PRIMARY KEY, books_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)")
             db.execute("INSERT INTO settings(key,value) VALUES('admin_password_hash',?)", (hashlib.sha256(b"test-admin-password").hexdigest(),))
             now = datetime.now(timezone.utc)
@@ -247,6 +248,21 @@ class BookAccessIntegrationTests(unittest.TestCase):
             items = json.loads(response.read())["items"]
         self.assertLessEqual(len(items), 50)
         self.assertEqual(items[0]["title"], "新书乙")
+
+    def test_reader_position_restores_newest_save_across_cards(self):
+        def position(client, state):
+            body = json.dumps({"book": "book-1", "state": state}).encode()
+            request = urllib.request.Request(self.base + "/api/reader-position", data=body,
+                headers={"Content-Type": "application/json", "X-Shelf-Device": "cd" * 16})
+            with client.open(request) as response:
+                return json.load(response)["state"]
+        first = self.client()
+        self.unlock(first, "TEST-READER")
+        self.assertEqual(position(first, {"updated": 20, "progress": 600})["progress"], 600)
+        second = self.client()
+        self.unlock(second, "TEST-EXPIRING")
+        position(second, {"updated": 10, "progress": 100})
+        self.assertEqual(position(second, None)["progress"], 600)
 
     def test_shelf_sync_follows_device_across_different_reader_cards(self):
         device = "a1" * 16

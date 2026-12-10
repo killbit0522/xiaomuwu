@@ -735,7 +735,7 @@ h1, h2, h3, h4 {
         <p class="ct-sub">按本机 textbook 文件夹自动整理成合集</p>
       </div>
 
-      <div class="ct-filter-tools"><button id="catalog-panel-toggle" type="button" aria-expanded="true">收起分类</button><button id="catalog-panel-mode" type="button" aria-pressed="false">半屏分类</button></div><div id="catalog-filter-panel" class="ct-filter-panel"><div id="catalog-filters" class="ct-filters" role="group" aria-label="合集筛选">
+      <div class="ct-filter-tools"><button id="catalog-panel-toggle" type="button" aria-expanded="true">收起分类</button><button id="catalog-panel-mode" type="button" aria-pressed="false">半屏分类</button></div><details class="download-history" hidden><summary>下载记录与剩余次数</summary><p role="status"></p><ol></ol><button type="button">刷新记录</button></details><div id="catalog-filter-panel" class="ct-filter-panel"><div id="catalog-filters" class="ct-filters" role="group" aria-label="合集筛选">
         <button class="ct-chip is-active" type="button" data-filter="all" aria-pressed="true">全部</button>
         <button class="ct-chip" type="button" data-filter="jing" aria-pressed="false">经部</button>
         <button class="ct-chip" type="button" data-filter="shi" aria-pressed="false">史部</button>
@@ -1093,7 +1093,7 @@ h1, h2, h3, h4 {
     main.append(title, meta);
     var category = document.createElement('span'); category.className = 'ct-cat'; category.textContent = collectionOf(book).split(' / ').pop().slice(0, 6); category.setAttribute('aria-hidden', 'true');
     var readable = ['txt','pdf','docx','epub','zip'].indexOf(String(book.format).toLowerCase()) >= 0;
-    var toggle = document.createElement('span'); toggle.className = 'ct-toggle'; toggle.textContent = accessMode === 'download' ? '下载' : (accessMode === 'reader' ? (readable ? '阅读' : '不可在线') : '卡密');
+    var toggle = document.createElement('span'); toggle.className = 'ct-toggle'; toggle.textContent = accessMode === 'download' ? '下载（1 次）' : (accessMode === 'reader' ? (readable ? '阅读' : '不可在线') : '卡密');
     var note = document.createElement('p'); note.className = 'ct-note'; note.textContent = book.category || '未分类';
     button.append(number, main, category, toggle); row.append(button, note);
     var downloadId='';
@@ -1198,5 +1198,5 @@ html{scroll-behavior:auto}
 .ct-pagination button:disabled{opacity:.4;cursor:default}
 </style>
 <script src="../site-preferences.js?v=20261121-xhs-direct-6tv9L6vuINX"></script>
-</body>
+<script src="../download-history.js"></script></body>
 </html>
