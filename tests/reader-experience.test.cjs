@@ -240,3 +240,24 @@ test('permission and missing-file failures do not retry automatically', async ()
 test('transient failures retry once and then show a network/server message', async () => {
   const {ctx,scheduled}=loadContext(503);await ctx.loadBook(0);assert.ok(scheduled.includes(1200));await ctx.loadBook(1);assert.match(ctx.status.textContent,/服务器/);
 });
+test('slow continuous text transfer renews its deadline and preserves split UTF-8 characters', async () => {
+  const {ctx}=loadContext(200);
+  const bytes=new TextEncoder().encode('书名与正文');
+  let now=0, next=0, rendered;
+  const timers=new Map();
+  const reader={async read(){
+    now+=9000;
+    for(const [id,timer] of timers)if(timer.at<=now){timers.delete(id);timer.fn()}
+    return next<bytes.length?{value:bytes.slice(next,++next)}:{done:true};
+  }};
+  Object.assign(ctx,{
+    TextDecoder,positionReady:Promise.resolve(),requestAnimationFrame:fn=>fn(),
+    setTimeout(fn,ms){const id=Symbol();timers.set(id,{fn,at:now+ms});return id},
+    clearTimeout(id){timers.delete(id)},
+    fetch:async()=>({ok:true,body:{getReader:()=>reader}}),
+    renderText(text){rendered=text}
+  });
+  await ctx.loadBook(0);
+  assert.equal(rendered,'书名与正文');
+  assert.ok(now>20000);
+});

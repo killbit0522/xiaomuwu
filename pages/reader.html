@@ -178,9 +178,43 @@ addEventListener('pagehide',function(){updateProgress();save(true)});var src=onl
 status.hidden=false;status.textContent=attempt?'网络波动，正在重试…':(onlineId?'正在整理公开书源正文，首次打开可能需要稍等…':'正在载入正文…');
 var controller=typeof window.AbortController==='function'?new window.AbortController():null,timeout=null,timeoutMs=onlineId?65000:20000;
 try{
-var fetchOptions={cache:'default'};if(controller)fetchOptions.signal=controller.signal;var deadline=new Promise(function(_,reject){timeout=setTimeout(function(){if(controller)controller.abort();var error=new Error('timeout');error.name='TimeoutError';reject(error)},timeoutMs)});var response=await Promise.race([fetch(src,fetchOptions),deadline]);
+var fetchOptions={cache:'default'};
+if(controller)fetchOptions.signal=controller.signal;
+var rejectTimeout;
+var deadline=new Promise(function(_,reject){rejectTimeout=reject});
+function resetTimeout(ms){
+ clearTimeout(timeout);
+ timeout=setTimeout(function(){
+  if(controller)controller.abort();
+  var error=new Error('timeout');error.name='TimeoutError';rejectTimeout(error)
+ },ms);
+}
+resetTimeout(timeoutMs);
+var response=await Promise.race([fetch(src,fetchOptions),deadline]);
 if(!response.ok){var failure=new Error('HTTP '+response.status);failure.status=response.status;throw failure}
-var raw=await Promise.race([response.text(),deadline]);clearTimeout(timeout);if(!raw.trim()){var empty=new Error('empty');empty.status=422;throw empty}status.textContent='正文已收到，正在排版…';await new Promise(function(resolve){requestAnimationFrame(resolve)});
+var raw;
+if(response.body&&response.body.getReader&&typeof TextDecoder==='function'){
+ var reader=response.body.getReader(),decoder=new TextDecoder(),pieces=[],received=0;
+ var lastNotice=0;
+ try{
+  while(true){
+   resetTimeout(timeoutMs);
+   var chunk=await Promise.race([reader.read(),deadline]);
+   if(chunk.done)break;
+   pieces.push(decoder.decode(chunk.value,{stream:true}));
+   received+=chunk.value.byteLength;
+   if(Date.now()-lastNotice>250){
+    status.textContent='正在载入正文，已收到 '+Math.ceil(received/1024)+' KB…';
+    lastNotice=Date.now();
+   }
+  }
+  pieces.push(decoder.decode());raw=pieces.join('');
+ }catch(readError){reader.cancel().catch(function(){});throw readError}
+}else{
+ resetTimeout(120000);
+ raw=await Promise.race([response.text(),deadline]);
+}
+clearTimeout(timeout);if(!raw.trim()){var empty=new Error('empty');empty.status=422;throw empty}status.textContent='正文已收到，正在排版…';await new Promise(function(resolve){requestAnimationFrame(resolve)});
 await Promise.race([positionReady,new Promise(function(resolve){setTimeout(resolve,700)})]);renderText(raw);
 }catch(error){
 var code=error.status||0,transient=!code||code===408||code===429||code>=500;
