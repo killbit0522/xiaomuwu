@@ -24,7 +24,22 @@ html body[data-mode] #paper .chapter-text,html body[data-mode] #paper h2,html bo
 #search-text{font-size:16px;max-width:100%}
 body[data-spacing] #paper .chapter-text{line-height:var(--spacing)}
 @media(prefers-reduced-motion:reduce){#paper,.page-turn-cover{animation:none!important;transition:none!important}}
-</style></head><body data-mode="scroll"><nav class="topbar"><a id="reader-back" href="./search.html">← 返回原书</a><button id="toc-open" type="button">目录</button><span id="bar-title" class="topbar-title">载入中…</span><button id="settings-open" type="button">设置</button></nav><main id="paper" class="paper"><h1 id="title">载入中…</h1><p id="status" class="status">正在载入正文…</p><div id="content" hidden></div><p id="pdf-fallback" class="pdf-fallback" hidden>若 PDF 未显示，可<a id="pdf-open" target="_blank" rel="noopener noreferrer">在新页面打开</a>。</p><iframe id="pdf" title="PDF 阅读区" hidden></iframe></main><span class="tap-hint">轻点下方下一页 · 中间设置</span>
+</style></head><body data-mode="scroll"><nav class="topbar"><a id="reader-back" href="./search.html">← 返回原书</a><button id="toc-open" type="button">目录</button><span id="bar-title" class="topbar-title">载入中…</span><button id="settings-open" type="button">设置</button></nav><main id="paper" class="paper"><h1 id="title">载入中…</h1><p id="status" class="status">正在载入正文…</p><p id="basic-option" hidden><a id="basic-read">直接打开纯文本正文</a></p><div id="first-text" class="chapter-text" hidden></div><div id="content" hidden></div><p id="pdf-fallback" class="pdf-fallback" hidden>若 PDF 未显示，可<a id="pdf-open" target="_blank" rel="noopener noreferrer">在新页面打开</a>。</p><iframe id="pdf" title="PDF 阅读区" hidden></iframe></main><span class="tap-hint">轻点下方下一页 · 中间设置</span>
+<script>
+(function(){
+  // Keep the protected text accessible even if a mobile browser cannot start the reader.
+  var match=/(?:^|&)p=([^&]+)/.exec(location.search.slice(1));
+  if(!match)return;
+  try{
+    var path=decodeURIComponent(match[1].replace(/\+/g,' '));
+    var parts=path.split('/');
+    if(!path||parts.some(function(part){return !part||part==='.'||part==='..'}))return;
+    if(!/\.(txt|epub|docx|zip)$/i.test(path))return;
+    document.getElementById('basic-read').href='/read/'+parts.map(encodeURIComponent).join('/');
+    document.getElementById('basic-option').hidden=false;
+  }catch(e){}
+})();
+</script>
 <section id="controls" class="control-sheet" aria-label="阅读设置"><div class="control-head"><strong>阅读设置</strong><button id="controls-close" type="button">收起</button></div><div class="control-grid"><div class="control-row"><span>字号</span><button id="font-down" type="button">A−</button><button id="font-up" type="button">A＋</button><span id="font-value">18</span></div><div class="control-row"><label>行距 <select id="spacing" style="font-size:16px;padding:5px"><option value="">标准</option><option value="1.6">紧凑</option><option value="2.2">宽松</option></select></label></div><div class="control-row"><label>查找正文 <input id="search-text" type="search" placeholder="输入词语或句子" enterkeyhint="search" autocomplete="off"></label><button id="search-next" type="button">查找下一处</button><span id="search-message" class="chapter-now"></span></div><div class="control-row"><span>阅读方式</span><button data-mode-btn="scroll" class="active" type="button">上下滚动</button><button data-mode-btn="cover" type="button">左右覆盖</button><button data-mode-btn="simulation" type="button">左右仿真</button><button data-mode-btn="plain" type="button">左右无特效</button><button data-mode-btn="vertical" type="button">上下翻页</button></div><div class="control-row"><span>背景</span><button data-paper="auto" class="active" type="button">随主题</button><button data-paper="pink" type="button">淡粉</button><button data-paper="cream" type="button">米白</button><button data-paper="green" type="button">护眼</button><button data-paper="gray" type="button">灰色</button><button data-paper="dark" type="button">夜读</button></div><div class="control-row"><button id="chapter-prev" type="button">上一章</button><button id="chapter-next" type="button">下一章</button><button id="toc-open-sheet" type="button">打开章节目录</button><button id="add-shelf" type="button">加入书架</button><a href="./bookshelf.html" style="color:inherit">我的书架</a></div></div><div class="progress-row"><span>进度</span><input id="progress" type="range" min="0" max="1000" step="any" value="0" aria-label="阅读进度"><span id="progress-text">0%</span></div><p id="chapter-now" class="chapter-now">尚未载入章节</p></section>
 <div id="toc-mask" class="toc-mask"></div><aside id="toc" class="toc" aria-label="章节目录"><div class="toc-head"><strong>章节目录</strong><button id="toc-close" type="button">关闭</button></div><div id="toc-list" class="toc-list"></div></aside>
 <script src="../reader-stability.js?v=20261214-3" defer></script>
@@ -193,6 +208,8 @@ resetTimeout(timeoutMs);
 var response=await Promise.race([fetch(src,fetchOptions),deadline]);
 if(!response.ok){var failure=new Error('HTTP '+response.status);failure.status=response.status;throw failure}
 var raw;
+var firstText=document.getElementById('first-text');
+if(firstText){firstText.hidden=true;firstText.textContent=''}
 if(response.body&&response.body.getReader&&typeof TextDecoder==='function'){
  var reader=response.body.getReader(),decoder=new TextDecoder(),pieces=[],received=0;
  var lastNotice=0;
@@ -201,7 +218,12 @@ if(response.body&&response.body.getReader&&typeof TextDecoder==='function'){
    resetTimeout(timeoutMs);
    var chunk=await Promise.race([reader.read(),deadline]);
    if(chunk.done)break;
-   pieces.push(decoder.decode(chunk.value,{stream:true}));
+   var piece=decoder.decode(chunk.value,{stream:true});
+   pieces.push(piece);
+   if(firstText && firstText.textContent.length<4096){
+    firstText.textContent+=piece.slice(0,4096-firstText.textContent.length);
+    firstText.hidden=!firstText.textContent.trim();
+   }
    received+=chunk.value.byteLength;
    if(Date.now()-lastNotice>250){
     status.textContent='正在载入正文，已收到 '+Math.ceil(received/1024)+' KB…';
@@ -215,7 +237,10 @@ if(response.body&&response.body.getReader&&typeof TextDecoder==='function'){
  raw=await Promise.race([response.text(),deadline]);
 }
 clearTimeout(timeout);if(!raw.trim()){var empty=new Error('empty');empty.status=422;throw empty}status.textContent='正文已收到，正在排版…';await new Promise(function(resolve){requestAnimationFrame(resolve)});
-await Promise.race([positionReady,new Promise(function(resolve){setTimeout(resolve,700)})]);renderText(raw);
+await Promise.race([positionReady,new Promise(function(resolve){setTimeout(resolve,700)})]);
+if(firstText)firstText.hidden=true;
+renderText(raw);
+document.getElementById('basic-option').hidden=true;
 }catch(error){
 var code=error.status||0,transient=!code||code===408||code===429||code>=500;
 if(transient&&attempt<1){setTimeout(function(){loadBook(attempt+1)},1200);return}

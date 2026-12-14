@@ -3,11 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const html = fs.readFileSync('pages/reader.html', 'utf8');
-const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const inlineScripts=Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g),match=>match[1]);
+const source=inlineScripts.find(script=>script.includes('async function loadBook('));
 const save = source.slice(source.indexOf('function save('), source.indexOf('function keepSettings'));
 const loader = source.slice(source.indexOf('async function loadBook('), source.indexOf("function verifyAccess("));
 test('all changed browser scripts parse', () => {
-  new vm.Script(source);
+  inlineScripts.forEach(script=>new vm.Script(script));
   new vm.Script(fs.readFileSync('browser-compat.js','utf8'));
   for (const file of ['reading-support.js','recent-reading.js','site-preferences.js','shelf-store.js','member-tools.js','type-requests.js','admin-community.js','reader-stability.js']) new vm.Script(fs.readFileSync(file,'utf8'));
   for (const file of ['pages/home.html','pages/bookshelf.html','pages/online-search.html','pages/admin.html']) {
@@ -251,7 +252,7 @@ test('slow continuous text transfer renews its deadline and preserves split UTF-
     return next<bytes.length?{value:bytes.slice(next,++next)}:{done:true};
   }};
   Object.assign(ctx,{
-    TextDecoder,positionReady:Promise.resolve(),requestAnimationFrame:fn=>fn(),
+    document:{getElementById(){return {textContent:'',hidden:true}}},TextDecoder,positionReady:Promise.resolve(),requestAnimationFrame:fn=>fn(),
     setTimeout(fn,ms){const id=Symbol();timers.set(id,{fn,at:now+ms});return id},
     clearTimeout(id){timers.delete(id)},
     fetch:async()=>({ok:true,body:{getReader:()=>reader}}),
