@@ -1118,6 +1118,23 @@ h1, h2, h3, h4 {
   var jump = document.createElement('input'); jump.type='number';jump.min='1';jump.className='ct-chip';jump.style.width='5.5rem';jump.setAttribute('aria-label','输入要跳转的页码');
   var jumpButton = document.createElement('button');jumpButton.className='ct-chip';jumpButton.type='button';jumpButton.textContent='跳转';
   nav.append(previous,label,next,jump,jumpButton);list.after(nav);
+  var sideNav=document.createElement('nav');
+  sideNav.className='ct-side-pagination';
+  sideNav.setAttribute('aria-label','目录快捷翻页');
+  sideNav.hidden=true;
+  function sideButton(arrow,name){
+    var button=document.createElement('button');
+    button.type='button';
+    button.className='ct-chip';
+    button.textContent=arrow;
+    button.title=name;
+    button.setAttribute('aria-label',name);
+    sideNav.appendChild(button);
+    return button;
+  }
+  var sidePrevious=sideButton('↑','上一页书目');
+  var sideNext=sideButton('↓','下一页书目');
+  document.body.appendChild(sideNav);
   function changePage(wanted,event){
     if(event){event.preventDefault();event.stopPropagation()}
     var target=Math.max(1,Math.min(totalPages,Math.trunc(Number(wanted)||1)));
@@ -1128,6 +1145,8 @@ h1, h2, h3, h4 {
   }
   previous.onclick=function(event){changePage(page-1,event)};
   next.onclick=function(event){changePage(page+1,event)};
+  sidePrevious.onclick=previous.onclick;
+  sideNext.onclick=next.onclick;
   jumpButton.onclick=function(event){changePage(jump.value,event)};
   jump.onkeydown=function(event){if(event.key==='Enter')changePage(jump.value,event)};
   function render() {
@@ -1138,6 +1157,10 @@ h1, h2, h3, h4 {
     matches.slice((page - 1) * pageSize, page * pageSize).forEach(function (book, index) { fragment.appendChild(makeRow(book, (page - 1) * pageSize + index)); });
     list.replaceChildren(fragment);
     nav.hidden=pages<=1;previous.disabled=page===1;next.disabled=page===pages;
+    sideNav.hidden=nav.hidden;
+    sidePrevious.disabled=previous.disabled;
+    sideNext.disabled=next.disabled;
+    list.classList.toggle('has-side-pagination',!sideNav.hidden);
     label.textContent=page+' / '+pages+' · 共 '+matches.length+' 本';jump.max=String(pages);jump.value=String(page);
     saveBrowseState();
     if (returnState) {
@@ -1196,6 +1219,11 @@ html{scroll-behavior:auto}
 .ct-pagination{position:sticky;bottom:0;z-index:4;padding:.65rem .4rem calc(.65rem + env(safe-area-inset-bottom));background:var(--zhaowen-page-base);border-top:1px solid var(--zhaowen-line);gap:.5rem;touch-action:manipulation}
 .ct-pagination button{min-height:44px;min-width:64px}
 .ct-pagination button:disabled{opacity:.4;cursor:default}
+.ct-side-pagination{position:fixed;right:4px;right:max(4px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);z-index:5;display:grid;gap:4px}
+.ct-side-pagination[hidden]{display:none}
+.ct-side-pagination button{width:44px;height:44px;padding:0;border-radius:50%;font-size:20px;line-height:1;background:var(--zhaowen-paper,#faf6ef);color:var(--zhaowen-ink,#453b47);touch-action:manipulation}
+.ct-side-pagination button:disabled{opacity:.45}
+@media(max-width:1100px){#catalog-list.has-side-pagination{padding-right:48px}}
 </style>
 <script src="../site-preferences.js?v=20261121-xhs-direct-6tv9L6vuINX"></script>
 <script src="../download-history.js"></script></body>
