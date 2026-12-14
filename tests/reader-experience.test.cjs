@@ -43,9 +43,28 @@ test('reader batches large-book DOM work and lets the loading notice paint first
 test('page turning has a visible-text fallback instead of leaving a blank page', () => {
   const stability=fs.readFileSync('reader-stability.js','utf8');
   assert.match(stability,/hasVisibleText/);
-  assert.match(stability,/candidates = \[original - step/);
-  assert.match(html,/reader-stability\.js\?v=20261011-1/);
+
+  assert.match(html,/reader-stability\.js\?v=20261214-3/);
   assert.match(fs.readFileSync('site-preferences.css','utf8'),/height:calc\(100vh - 72px\)/);
+});
+test('skip a blank column in the direction of travel', () => {
+  let scroll, task;
+  const paper = {scrollLeft:0,scrollWidth:300,clientWidth:100,
+    addEventListener(_,fn){scroll=fn},
+    getBoundingClientRect:()=>({left:0,right:100,top:0,bottom:100})};
+  const sections=[0,200].map(x=>({
+    getBoundingClientRect:()=>({left:x-paper.scrollLeft,right:x+80-paper.scrollLeft,width:80,top:20,bottom:40})
+  }));
+  const document={body:{dataset:{mode:'plain'}},addEventListener(){},
+    getElementById:id=>id==='paper'?paper:{children:sections},
+    createTreeWalker(node){return {nextNode(){const n=node;node=null;return n}}},
+    createRange(){return {selectNodeContents(n){this.node=n},getClientRects(){return [this.node.getBoundingClientRect()]}}}
+  };
+  vm.runInNewContext(fs.readFileSync('reader-stability.js','utf8'),{document,setTimeout(fn){task=fn;return 1}});
+  for(const expected of [200,0]){
+    paper.scrollLeft=100;scroll();task();
+    assert.equal(paper.scrollLeft,expected);
+  }
 });
 test('reader offers stable in-book search from the settings panel', () => {
   assert.match(html, /id="search-text"/);
