@@ -11,17 +11,21 @@
   var userInteracted=false;
   document.addEventListener('pointerdown',function(){userInteracted=true;},{passive:true});
   document.addEventListener('keydown',function(){userInteracted=true;},{passive:true});
-  var query = new URLSearchParams(location.search), path = query.get('p') || '', title = query.get('title') || path;
+  var query = new URLSearchParams(location.search), path = query.get('p') || query.get('onlineId') || '', title = query.get('title') || path;
   var key = 'xiaomuwu-anchor:' + path, ready = false, restoring = false, saved, pending, last;
   try { saved = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) {}
   function paged() { return document.body.dataset.mode !== 'scroll'; }
   function capture() {
     if (!ready || restoring || content.hidden) return;
-    var paragraphs = content.querySelectorAll('.chapter-text'), selected, offset = 0;
-    for (var i = 0; i < paragraphs.length; i++) {
-      var rect = paragraphs[i].getBoundingClientRect();
-      if (rect.bottom > 90 && rect.top < innerHeight && rect.right > 20 && rect.left < innerWidth) { selected = paragraphs[i]; break; }
+    var frame=paper.getBoundingClientRect(), start=paged()?paper.scrollLeft:window.scrollY;
+    if(start<1){last=null;try{localStorage.removeItem(key)}catch(_){}return;}
+    var selected, offset=0, left=0, right=paragraphs.length;
+    while(left<right){
+      var index=(left+right)>>>1, rect=paragraphs[index].getBoundingClientRect();
+      if(paged()?rect.right<=frame.left:rect.bottom<=90)left=index+1;
+      else right=index;
     }
+    selected=paragraphs[left];
     if (!selected || !selected.firstChild) return;
     var node = selected.firstChild, length = node.length, range = document.createRange();
     // Find the first visible character; this survives font-size and viewport changes.
@@ -29,11 +33,13 @@
     while (low < high) {
       var mid = Math.floor((low + high) / 2); range.setStart(node, mid); range.setEnd(node, Math.min(length, mid + 1));
       var r = range.getBoundingClientRect();
-      if (paged() ? r.right < paper.getBoundingClientRect().left + 20 : r.bottom < 90) low = mid + 1; else high = mid;
+      if (paged() ? r.right < frame.left : r.bottom <= 90) low = mid + 1; else high = mid;
     }
     offset = low;
-    last = {chapter:selected.parentElement.id, offset:offset, sample:node.textContent.slice(offset, offset + 32)};
+    range.setStart(node,offset);range.setEnd(node,Math.min(length,offset+1));
+    last = {top:paged()?90:Math.min(innerHeight/2,range.getBoundingClientRect().top),chapter:selected.parentElement.id, offset:offset, sample:node.textContent.slice(offset, offset + 32)};
     try { localStorage.setItem(key, JSON.stringify(last)); } catch (_) {}
+    return last;
   }
   function restore(anchor) {
     if (!anchor) return;
@@ -45,36 +51,39 @@
     var range=document.createRange(); range.setStart(node,offset); range.setEnd(node,Math.min(node.length,offset+1));
     var rect=range.getBoundingClientRect();
     if (paged()) paper.scrollLeft = Math.floor((paper.scrollLeft + rect.left - paper.getBoundingClientRect().left)/paper.clientWidth)*paper.clientWidth;
-    else window.scrollTo({top:window.scrollY+rect.top-90,behavior:'instant'});
-    setTimeout(function(){restoring=false;capture();},80);
+    else window.scrollTo(0,window.scrollY+rect.top-(Number.isFinite(anchor.top)?anchor.top:90));
+    restoring=false;last=anchor;return true;
   }
   function schedule() { clearTimeout(pending); pending=setTimeout(capture,250); }
-  var observer = new MutationObserver(function () {
-    if (!ready && !content.hidden && content.querySelector('.chapter-text')) {
-      observer.disconnect();
-      setTimeout(function(){ready=true;if(!userInteracted)restore(saved);capture();},500);
-    }
-  }); observer.observe(content,{childList:true,attributes:true});
-  if (!content.hidden && content.querySelector('.chapter-text')) {observer.disconnect();setTimeout(function(){ready=true;if(!userInteracted)restore(saved);capture();},500);}
+  var paragraphs;
+  function start(){
+    paragraphs=content.querySelectorAll('.chapter-text');
+    ready=true;
+    if(!window.cabinResume){saved=null;if(resume)resume.hidden=true;}
+    if(saved&&!userInteracted)restore(saved);
+    capture();
+  }
+  window.cabinAnchor={start:start,capture:capture,restore:restore};
+  if(window.cabinResume!==undefined)start();
   window.addEventListener('scroll',schedule,{passive:true}); paper.addEventListener('scroll',schedule,{passive:true});
   window.addEventListener('pagehide',capture); document.addEventListener('visibilitychange',function(){if(document.hidden)capture();});
   var resizeTimer, viewportWidth=innerWidth, resizeAnchor;
   window.addEventListener('resize',function(){
     if(!ready || innerWidth===viewportWidth)return;
     viewportWidth=innerWidth;
-    if(!resizeTimer)resizeAnchor=last||saved;
+    if(!resizeTimer)resizeAnchor=last;
     restoring=true;clearTimeout(pending);clearTimeout(resizeTimer);
-    resizeTimer=setTimeout(function(){resizeTimer=null;restoring=false;restore(resizeAnchor);},550);
+    resizeTimer=setTimeout(function(){resizeTimer=null;restoring=false;if(window.cabinMeasurePage)window.cabinMeasurePage();restore(resizeAnchor);capture();},160);
   });
   var controls=document.getElementById('controls');
-  var resume=text('button','继续上次阅读'), report=text('button','反馈本书问题'); resume.type=report.type='button';
-  resume.onclick=function(){restore(last||saved);};
+  if(saved){
+    var resume=text('button','回到打开时的位置');resume.type='button';
+    resume.onclick=function(){if(restore(saved))controls.classList.remove('open');};
+    controls.appendChild(resume);
+  }
   var sent=false;
   function reportIssue(type, detail) {
     return fetch('/api/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:type,visitor:'reader',detail:JSON.stringify({title:title,path:path,message:detail})}),keepalive:true}).then(function(r){if(!r.ok)throw new Error('发送失败');});
   }
-  report.onclick=function(){var message=prompt('请描述这本书的问题（例如乱码、缺章或跳页）：');if(!message)return;report.disabled=true;reportIssue('reading_feedback',message.slice(0,800)).then(function(){report.textContent='反馈已发送';}).catch(function(){report.textContent='发送失败，点击重试';report.disabled=false;});};
-  controls.append(resume,report);
-  var status=document.getElementById('status');
   document.addEventListener('reader-load-error',function(event){if(!sent){sent=true;reportIssue('reading_error',event.detail.message+' (HTTP '+event.detail.code+')').catch(function(){sent=false;});}});
 })();

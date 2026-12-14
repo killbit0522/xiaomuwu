@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const html = fs.readFileSync('pages/reader.html', 'utf8');
 const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const save = source.slice(source.indexOf('function save('), source.indexOf('function keepSettings'));
-const loader = source.slice(source.indexOf('async function loadBook('), source.indexOf("}fetch('/api/access'") + 1);
+const loader = source.slice(source.indexOf('async function loadBook('), source.indexOf("function verifyAccess("));
 test('all changed browser scripts parse', () => {
   new vm.Script(source);
   new vm.Script(fs.readFileSync('browser-compat.js','utf8'));
@@ -192,7 +192,7 @@ test('shelf data is backed up locally and synced per device across reader cards'
 });
 function saveContext() {
   const writes = new Map();
-  const ctx = {restoring:false,layoutReady:true,content:{hidden:false},saveTimer:null,clearTimeout(){},setTimeout(fn){ctx.pending=fn;},localStorage:{setItem(k,v){writes.set(k,JSON.parse(v));}},key:'book',mode:'scroll',size:18,paperTone:'cream',progress:{value:'620'},path:'book.txt',bookTitle:'测试',format:'txt',onlineId:'',sourceName:'',sourceUrl:''};
+  const ctx = {restoring:false,layoutReady:true,content:{hidden:false},saveTimer:null,clearTimeout(){},setTimeout(fn){ctx.pending=fn;},localStorage:{setItem(k,v){writes.set(k,JSON.parse(v));}},key:'book',mode:'scroll',size:18,paperTone:'cream',spacing:{value:'2.2'},progress:{value:'620'},path:'book.txt',bookTitle:'测试',format:'txt',onlineId:'',sourceName:'',sourceUrl:''};
   vm.createContext(ctx);vm.runInContext(save,ctx);return {ctx,writes};
 }
 test('failed loading and initial restoration cannot overwrite progress', () => {
@@ -204,6 +204,7 @@ test('failed loading and initial restoration cannot overwrite progress', () => {
 });
 test('page exit flushes progress and recent-book metadata synchronously', () => {
   const {ctx,writes}=saveContext();ctx.save(true);
+  assert.equal(writes.get('book').spacing,'2.2');
   assert.equal(writes.get('book').progress,620);assert.equal(writes.get('xiaomuwu-last-read').path,'book.txt');
 });
 test('delayed save rechecks restoration guard', () => {
