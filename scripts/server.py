@@ -383,6 +383,19 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     type(self).catalog_document_cache.pop(oldest, None)
             return document
 
+    def recent_books(self):
+        catalog = self.catalog_document()
+        cached = getattr(type(self), "_recent_cache", None)
+        if cached is not None and cached[0] is catalog:
+            return cached[1]
+        books = sorted(
+            (book for book in catalog if isinstance(book, dict) and book.get("title") and book.get("searchablePath")),
+            key=lambda book: (str(book.get("modifiedAt", "")), str(book["searchablePath"])),
+            reverse=True,
+        )
+        type(self)._recent_cache = (catalog, books)
+        return books
+
     def send_online_text(self, page):
         source = page["path"]
         stat = source.stat()
@@ -1083,13 +1096,20 @@ class LibraryHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         request_path = urlsplit(self.path).path
         if request_path == "/api/recent":
-            if not self.access_info(): self.send_json(403, {"ok": False}); return
+            info = self.access_info()
+            if not info:
+                self.send_json(403, {"ok": False})
+                return
             try:
-                books = [book for book in self.catalog_document() if isinstance(book, dict) and book.get("title")]
-                books.sort(key=lambda book: (str(book.get("modifiedAt", "")), str(book.get("searchablePath", ""))), reverse=True)
-                self.send_json(200, {"items": books[:50]})
+                books = self.recent_books()
+                requested = parse_qs(urlsplit(self.path).query).get("page", ["1"])[0]
+                pages = max(1, (len(books) + 49) // 50)
+                page = min(pages, max(1, int(requested))) if re.fullmatch(r"[0-9]{1,9}", requested) else 1
+                start = (page - 1) * 50
+                self.send_json(200, {"items": books[start:start + 50], "page": page,
+                                     "pages": pages, "cardType": info["card_type"]})
             except (OSError, ValueError, TypeError):
-                self.send_json(200, {"items": []})
+                self.send_json(503, {"ok": False})
             return
         if request_path == "/api/type-requests":
             if not self.access_info(): self.send_json(403, {"ok": False}); return
@@ -1142,9 +1162,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"items": posts}); return
         if request_path == "/api/updates":
             try:
-                books = [book for book in self.catalog_document() if isinstance(book, dict) and book.get("title") and book.get("modifiedAt")]
-                books.sort(key=lambda book: (str(book.get("modifiedAt", "")), str(book.get("searchablePath", ""))), reverse=True)
-                latest = books[:2]
+                latest = self.recent_books()[:2]
                 fingerprint = hashlib.sha256(json.dumps(
                     [(book.get("searchablePath", ""), book.get("modifiedAt", "")) for book in latest],
                     ensure_ascii=False, separators=(",", ":")

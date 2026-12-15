@@ -193,7 +193,7 @@ addEventListener('pagehide',function(){updateProgress();save(true)});var src=onl
 status.hidden=false;status.textContent=attempt?'网络波动，正在重试…':(onlineId?'正在整理公开书源正文，首次打开可能需要稍等…':'正在载入正文…');
 var controller=typeof window.AbortController==='function'?new window.AbortController():null,timeout=null,timeoutMs=onlineId?65000:20000;
 try{
-var fetchOptions={cache:'default'};
+var fetchOptions={cache:onlineId?'default':'no-cache'};
 if(controller)fetchOptions.signal=controller.signal;
 var rejectTimeout;
 var deadline=new Promise(function(_,reject){rejectTimeout=reject});

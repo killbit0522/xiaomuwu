@@ -248,6 +248,10 @@ class BookAccessIntegrationTests(unittest.TestCase):
             items = json.loads(response.read())["items"]
         self.assertLessEqual(len(items), 50)
         self.assertEqual(items[0]["title"], "新书乙")
+        with reader.open(self.base + "/api/recent?page=2") as response:
+            more = json.loads(response.read())
+        self.assertEqual((more["page"], more["pages"], more["cardType"]), (2, 2, "reader"))
+        self.assertEqual(len({book["searchablePath"] for book in items + more["items"]}), 100)
 
     def test_reader_position_restores_newest_save_across_cards(self):
         def position(client, state):
