@@ -280,3 +280,24 @@ html[data-theme="dark"] .admin-map{background:#49474f!important;color:#f4edf2!im
 /* Keep reader settings compact in every palette and on older mobile webviews. */
 body[data-mode] .control-sheet{box-sizing:border-box;width:min(440px,calc(100% - 24px));max-height:46vh;max-height:46dvh;overflow-y:auto;-webkit-overflow-scrolling:touch}
 @media(max-width:620px){body[data-mode] .control-sheet{width:calc(100% - 20px);max-height:46vh;max-height:46dvh}}
+
+/* Prefer installed Simplified Chinese faces for matching punctuation and glyphs. */
+html:root {
+  --zhaowen-font-serif: "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --zhaowen-font-display: var(--zhaowen-font-serif);
+  --zhaowen-font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
+}
+html body { font-family: var(--zhaowen-font-serif); }
+html body :is(button,input,textarea,select,.topbar,.control-sheet,.toc,.sm-card-meta,.recent-book small) {
+  font-family: var(--zhaowen-font-sans);
+}
+.sm-card-title,.recent-book strong,.book h2,.toc-item,#title,.chapter-title {
+  overflow-wrap: anywhere;
+  line-break: strict;
+}
+@media (max-width:640px) {
+  html:root { font-size: 15px; }
+  .panel label,.panel input[type=file] { min-width:0; max-width:100%; box-sizing:border-box; }
+  .sm-card-meta,.recent-book small,.book p,.topbar-title { font-size: max(.86rem,13px); }
+  body[data-mode] .topbar :is(a,button) { font-size: 14px!important; min-height:36px; }
+}
