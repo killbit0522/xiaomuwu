@@ -82,13 +82,14 @@
       if (!response.ok) throw new Error('access');
       return response.json();
     }).then(function (access) {
-      if (!access.ok || access.cardType !== 'reader') return;
+      if (!access.ok) return;
     var nav = document.querySelector('.gw-nav,.sh-nav');
+    var communityLink = navLink(nav, './community.html', '木木小广场', '聊', 'Community');
+    unreadMarker(communityLink, '/api/community', 'items', 'created_at', 'xiaomuwu-community-read-at', '/pages/community.html');
+    if (access.cardType !== 'reader') return;
     navLink(nav, './recent.html', '近期新增', '新', 'Recent');
     var messagesLink = navLink(nav, './messages.html', '木木有话说', '话', 'Messages');
-    var communityLink = navLink(nav, './community.html', '木木小广场', '聊', 'Community');
     unreadMarker(messagesLink, '/api/messages', 'items', 'updatedAt', 'xiaomuwu-messages-read-at', '/pages/messages.html');
-    unreadMarker(communityLink, '/api/community', 'items', 'created_at', 'xiaomuwu-community-read-at', '/pages/community.html');
     fetch('/api/announcement', { cache: 'no-store' }).then(function (response) { return response.ok ? response.json() : null; }).then(announcement).catch(function () {});
     }).catch(function () {
       if (attempt < 2) setTimeout(function () { addReaderNavigation(attempt + 1); }, 900 * (attempt + 1));

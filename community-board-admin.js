@@ -9,7 +9,7 @@
   panel.id = 'community-board-admin';
   panel.className = 'panel';
   panel.innerHTML = '<h2>木木小广场</h2>' +
-    '<p class="muted">这里和“木木有话说”分开：你发布图文感受，所有有效阅读会员可在下方评论。图片限制 3MB，并按需加载以节省流量。</p>' +
+    '<p class="muted">这里和“木木有话说”分开：有效阅读卡和下载卡会员可匿名发文字帖和留言，管理员可以发布图文。图片限制 3MB，并按需加载以节省流量。</p>' +
     '<label>标题<input id="community-post-title" maxlength="80" placeholder="例如：今天想和大家分享"></label>' +
     '<label>感受<textarea id="community-post-body" maxlength="3000" rows="4" placeholder="写下想说的话"></textarea></label>' +
     '<div style="margin:12px 0"><strong>添加手机图片（可选）</strong>' +
@@ -120,7 +120,7 @@
         row.className = 'item';
         head.textContent = post.title || '未命名';
         date.className = 'muted';
-        date.textContent = time(post.created_at);
+        date.textContent = (post.display_id ? '会员 · '+post.display_id : '管理员')+' · '+time(post.created_at);
         body.textContent = post.body || '';
         remove.type = 'button';
         remove.className = 'delete-btn';

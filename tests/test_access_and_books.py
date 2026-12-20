@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 
-from scripts.server import LibraryHandler
+from scripts.server import LibraryHandler, migrate_community_posts
 
 
 class BookAccessIntegrationTests(unittest.TestCase):
@@ -65,6 +65,7 @@ class BookAccessIntegrationTests(unittest.TestCase):
             db.execute("CREATE TABLE reviews(id INTEGER PRIMARY KEY, book TEXT, title TEXT, body TEXT, visitor TEXT, created_at TEXT, admin_reply TEXT NOT NULL DEFAULT '', replied_at TEXT NOT NULL DEFAULT '')")
             db.execute("CREATE TABLE book_requests(id INTEGER PRIMARY KEY, title TEXT, author TEXT, edition TEXT, section TEXT, purpose TEXT, contact TEXT, note TEXT, visitor TEXT, created_at TEXT)")
             db.execute("CREATE TABLE community_posts(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
+            migrate_community_posts(db)
             db.execute("CREATE TABLE community_comments(id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, body TEXT NOT NULL, visitor TEXT NOT NULL DEFAULT '', display_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
             db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("CREATE TABLE reader_positions(device TEXT,book TEXT,state TEXT,updated INTEGER,PRIMARY KEY(device,book))")
@@ -141,6 +142,38 @@ class BookAccessIntegrationTests(unittest.TestCase):
                 with client.open(url) as response:
                     self.assertEqual(response.headers.get_content_charset(), "utf-8")
                     self.assertEqual(response.read().decode("utf-8"), expected)
+
+    def test_member_text_posts_and_ownership(self):
+        reader, download, guest = self.client(), self.client(), self.client()
+        self.unlock(reader, "TEST-READER")
+        self.unlock(download, "TEST-DOWNLOAD")
+
+        def send(client, endpoint, payload):
+            request = urllib.request.Request(self.base + "/api/community/" + endpoint,
+                                             data=json.dumps(payload).encode(),
+                                             headers={"Content-Type": "application/json"})
+            with client.open(request) as response:
+                return json.load(response)
+
+        post = {"title": "晚安", "body": "推荐一本书", "displayId": "冬日"}
+        for client, payload, expected in [(guest, post, 403), (reader, dict(post, imageUrl="bad"), 400)]:
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                send(client, "posts", payload)
+            self.assertEqual(error.exception.code, expected)
+        created = send(download, "posts", post)
+        self.assertEqual(send(download, "posts", post), created)
+        with reader.open(self.base + "/api/community") as response:
+            items = json.load(response)["items"]
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]["mine"])
+        self.assertNotIn("owner", items[0])
+        send(download, "comments", {"postId": created["id"], "body": "晚安", "displayId": "冬日"})
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            send(reader, "posts/delete", created)
+        self.assertEqual(error.exception.code, 403)
+        self.assertTrue(send(download, "posts/delete", created)["ok"])
+        with download.open(self.base + "/api/access") as response:
+            self.assertEqual(json.load(response)["remaining"], 2)
 
     def test_community_comments_store_and_display_reader_chosen_id(self):
         client = self.client()

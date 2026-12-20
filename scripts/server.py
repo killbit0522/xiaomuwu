@@ -32,6 +32,14 @@ except ImportError:
     import online_library
 
 
+def migrate_community_posts(db):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(community_posts)")}
+    for column in ("display_id", "owner"):
+        if column not in columns:
+            db.execute(f"ALTER TABLE community_posts ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    db.execute("CREATE INDEX IF NOT EXISTS community_owner_time ON community_posts(owner,created_at)")
+
+
 @contextmanager
 def open_database(path):
     """Commit or roll back each short request transaction and always close it."""
@@ -449,6 +457,10 @@ class LibraryHandler(SimpleHTTPRequestHandler):
         cookie = SimpleCookie(self.headers.get("Cookie", ""))
         item = cookie.get("cabin_download")
         return item.value if item else ""
+
+    def community_owner(self):
+        token = self.download_session()
+        return hashlib.sha256(token.encode()).hexdigest() if token else "admin"
 
     def access_info(self):
         if self.has_admin_access():
@@ -920,9 +932,42 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             with open_database(self.db_path) as db:
                 cursor = db.execute("INSERT INTO community_posts(title,body,image_url,created_at) VALUES(?,?,?,?)", (title, body, image_url, datetime.now(timezone.utc).isoformat()))
             self.send_json(200, {"ok": True, "id": cursor.lastrowid}); return
+        if api_path in ("/api/community/posts", "/api/community/comments", "/api/community/posts/delete"):
+            if not self.access_info():
+                self.send_json(403, {"ok": False, "message": "请先验证有效卡密"})
+                return
+            if not isinstance(payload, dict) or any(key in payload for key in ("imageUrl", "image_url", "images")):
+                self.send_json(400, {"ok": False, "message": "广场仅支持文字"})
+                return
+        if api_path == "/api/community/posts":
+            title = payload.get("title", "")
+            body = payload.get("body", "")
+            alias = payload.get("displayId", "")
+            if not all(isinstance(value, str) for value in (title, body, alias)):
+                self.send_json(400, {"ok": False})
+                return
+            title, body, alias = title.strip(), body.strip(), alias.strip()
+            if not re.fullmatch(r"[\w\u3400-\u9fff.-]{2,20}", alias) or not 1 <= len(title) <= 60 or not 1 <= len(body) <= 1500:
+                self.send_json(400, {"ok": False, "message": "请检查昵称、标题和正文长度"})
+                return
+            owner = self.community_owner()
+            now = datetime.now(timezone.utc)
+            with open_database(self.db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                recent = db.execute("SELECT id,title,body FROM community_posts WHERE owner=? AND created_at>=?",
+                                    (owner, (now - timedelta(hours=1)).isoformat())).fetchall()
+                for existing in recent:
+                    if existing[1:] == (title, body):
+                        self.send_json(200, {"ok": True, "id": existing[0]})
+                        return
+                if len(recent) >= 5:
+                    self.send_json(429, {"ok": False, "message": "每小时最多发布 5 条，请稍后再试"})
+                    return
+                cursor = db.execute("INSERT INTO community_posts(title,body,display_id,owner,created_at) VALUES(?,?,?,?,?)",
+                                    (title, body, alias, owner, now.isoformat()))
+            self.send_json(200, {"ok": True, "id": cursor.lastrowid})
+            return
         if api_path == "/api/community/comments":
-            info = self.access_info()
-            if not info or info["card_type"] != "reader": self.send_json(403, {"ok": False, "message": "需要有效阅读卡"}); return
             try:
                 post_id = int(payload.get("postId", 0))
             except (TypeError, ValueError):
@@ -943,13 +988,18 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 if recent_comments >= 20: self.send_json(429, {"ok": False, "message": "留言太频繁，请稍后再试"}); return
                 cursor = db.execute("INSERT INTO community_comments(post_id,body,visitor,display_id,created_at) VALUES(?,?,?,?,?)", (post_id, body, visitor, display_id, datetime.now(timezone.utc).isoformat()))
             self.send_json(200, {"ok": True, "id": cursor.lastrowid}); return
-        if api_path == "/api/admin/community/posts/delete":
-            if not self.has_admin_access(): self.send_json(403, {"ok": False}); return
+        if api_path in ("/api/admin/community/posts/delete", "/api/community/posts/delete"):
+            admin_delete = api_path == "/api/admin/community/posts/delete"
+            if admin_delete and not self.has_admin_access(): self.send_json(403, {"ok": False}); return
             try: post_id = int(payload.get("id", 0))
             except (TypeError, ValueError): post_id = 0
             if post_id < 1: self.send_json(400, {"ok": False}); return
             with open_database(self.db_path) as db:
-                image_row = db.execute("SELECT image_url FROM community_posts WHERE id=?", (post_id,)).fetchone()
+                db.execute("BEGIN IMMEDIATE")
+                image_row = db.execute("SELECT image_url,owner FROM community_posts WHERE id=?", (post_id,)).fetchone()
+                if not admin_delete and (not image_row or image_row[1] != self.community_owner()):
+                    self.send_json(403, {"ok": False})
+                    return
                 db.execute("DELETE FROM community_comments WHERE post_id=?", (post_id,))
                 deleted = db.execute("DELETE FROM community_posts WHERE id=?", (post_id,)).rowcount
                 image_url = image_row[0] if image_row else ""
@@ -1143,10 +1193,10 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 if not self.has_admin_access(): self.send_json(403, {"ok": False}); return
             else:
                 info = self.access_info()
-                if not info or info["card_type"] != "reader": self.send_json(403, {"ok": False}); return
+                if not info: self.send_json(403, {"ok": False}); return
             with open_database(self.db_path) as db:
                 db.row_factory = sqlite3.Row
-                posts = [dict(row) for row in db.execute("SELECT id,title,body,image_url,created_at FROM community_posts ORDER BY id DESC LIMIT 40")]
+                posts = [dict(row) for row in db.execute("SELECT id,title,body,image_url,created_at,display_id,owner=? AS mine FROM community_posts ORDER BY id DESC LIMIT 40", (self.community_owner(),))]
                 post_ids = [post["id"] for post in posts]
                 comments_by_post = {post_id: [] for post_id in post_ids}
                 if post_ids:
@@ -1276,7 +1326,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"ok": True}); return
         if request_path.startswith("/api/community/image/"):
             info = self.access_info()
-            if not info or info["card_type"] != "reader": self.send_error(403, "Reader card required"); return
+            if not info: self.send_error(403, "Member card required"); return
             filename = request_path.rsplit("/", 1)[-1]
             if not re.fullmatch(r"[0-9]{14}-[a-f0-9]{8}\.(?:jpe?g|png|webp|gif)", filename):
                 self.send_error(404); return
@@ -1311,7 +1361,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/pages/recent.html", "/pages/messages.html", "/pages/community.html",
         }
         page_access = self.access_info() if request_path in protected_pages else None
-        if request_path in protected_pages and (not page_access or (request_path == "/pages/community.html" and page_access["card_type"] != "reader")):
+        if request_path in protected_pages and not page_access:
             self.send_response(302)
             self.send_header("Location", "/pages/home.html?card=required")
             self.end_headers()
@@ -1738,6 +1788,7 @@ def main():
         db.execute("CREATE TABLE IF NOT EXISTS book_requests(id INTEGER PRIMARY KEY, title TEXT, author TEXT, edition TEXT, section TEXT, purpose TEXT, contact TEXT, note TEXT, visitor TEXT, created_at TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS community_posts(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS community_comments(id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, body TEXT NOT NULL, visitor TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, FOREIGN KEY(post_id) REFERENCES community_posts(id))")
+        migrate_community_posts(db)
         comment_columns = {row[1] for row in db.execute("PRAGMA table_info(community_comments)")}
         if "display_id" not in comment_columns: db.execute("ALTER TABLE community_comments ADD COLUMN display_id TEXT NOT NULL DEFAULT ''")
         db.execute("CREATE INDEX IF NOT EXISTS community_comments_post_id ON community_comments(post_id, id)")

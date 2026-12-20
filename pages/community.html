@@ -29,19 +29,35 @@
     html[data-theme="dark"] .community-form textarea,html[data-theme="dark"] .community-id input{background:#4b4944;color:#f3f0e9;border-color:#817b70}
     html[data-theme="dark"] .community-form textarea::placeholder,html[data-theme="dark"] .community-id input::placeholder{color:#d1cbbf}
     html[data-theme="dark"] .community-form button,html[data-theme="dark"] .community-id button{background:#53514b;color:#f3f0e9;border-color:#817b70}
+    .community-post {overflow-wrap:anywhere;min-width:0}
+    .community-post summary {cursor:pointer;font-weight:600}
+    .community-form input {min-width:0;padding:10px;border:1px solid #8889;border-radius:7px;background:transparent;color:inherit}
+    .community-form textarea {font-family:var(--zhaowen-font-sans)}
+    .community-form textarea[name=body] {min-height:132px}
+    .community-remove {float:right;border:0;background:transparent;color:inherit;text-decoration:underline;padding:4px 8px}
+    .community-list {margin-top:18px}
   </style>
 </head>
 <body>
   <main class="community-main">
     <a class="community-back" href="./catalog.html">← 返回目录</a>
     <h1 class="community-title">木木小广场</h1>
-    <p class="community-sub">木木分享日常感受的地方。会员可以在每条动态下留言交流，请友善发言。</p>
+    <p class="community-sub">分享好书、求文或聊聊近况。发帖和评论只显示昵称，请勿填写真实姓名或卡密。</p>
     <section class="community-id" aria-label="设置广场 ID">
-      <label for="community-display-id">你的广场 ID</label>
+      <label for="community-display-id">匿名昵称</label>
       <input id="community-display-id" maxlength="20" placeholder="2–20 位中英文、数字或 - _ .">
-      <button id="community-id-save" type="button">保存 ID</button>
+      <button id="community-id-save" type="button">保存昵称</button>
       <span id="community-id-status" class="community-status" aria-live="polite"></span>
     </section>
+    <details class="community-post" id="composer">
+      <summary>写一条动态</summary>
+      <form class="community-form" id="publish">
+        <input required maxlength="60" name="title" placeholder="标题（最多 60 字）" aria-label="动态标题">
+        <textarea required maxlength="1500" name="body" placeholder="想和大家分享什么？（最多 1500 字）" aria-label="动态正文"></textarea>
+        <button type="submit">发布文字动态</button>
+        <span class="community-status" role="status"></span>
+      </form>
+    </details>
     <section id="community-list" class="community-list" aria-live="polite">正在加载动态…</section>
   </main>
   <script>
@@ -49,30 +65,69 @@
     var list=document.getElementById('community-list'),idInput=document.getElementById('community-display-id'),idStatus=document.getElementById('community-id-status'),idKey='xiaomuwu-community-display-id';
     function readId(){try{return localStorage.getItem(idKey)||''}catch(_){return ''}}
     function note(text){list.textContent=text}
-    function formatTime(value){return String(value||'').replace('T',' ').replace(/\.\d+\+00:00$/,'')}
     idInput.value=readId();
     if(!idInput.value){idInput.value='读者'+String(Math.random()).slice(2,6);try{localStorage.setItem(idKey,idInput.value)}catch(_){}}
-    document.getElementById('community-id-save').onclick=function(){var value=idInput.value.trim();if(!/^[\w\u3400-\u9fff.-]{2,20}$/.test(value)){idStatus.textContent='ID 需要 2–20 位中英文、数字或 - _ .';return}try{localStorage.setItem(idKey,value);idStatus.textContent='已保存，新评论将显示此 ID。'}catch(_){idStatus.textContent='浏览器未允许保存，请检查隐私设置。'}};
+    document.getElementById('community-id-save').onclick=function(){var value=idInput.value.trim();if(!/^[\w\u3400-\u9fff.-]{2,20}$/.test(value)){idStatus.textContent='ID 需要 2–20 位中英文、数字或 - _ .';return}try{localStorage.setItem(idKey,value);idStatus.textContent='已保存，新帖和评论会显示此昵称。'}catch(_){idStatus.textContent='浏览器未允许保存，请检查隐私设置。'}};
+    function nickname(){
+      return idInput.value.trim();
+    }
+    async function send(path,payload){
+      var response=await fetch('/api/community/'+path,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+      });
+      var result=await response.json();
+      if(!response.ok||!result.ok)throw Error(result.message||'操作失败，请重新验证卡密后再试。');
+      return result;
+    }
+    var publish=document.getElementById('publish');
+    publish.onsubmit=async function(event){
+      event.preventDefault();
+      var button=publish.querySelector('button'),status=publish.querySelector('[role=status]');
+      if(button.disabled)return;
+      button.disabled=true;
+      status.textContent='正在发布…';
+      try{
+        await send('posts',{displayId:nickname(),title:publish.elements.title.value,body:publish.elements.body.value});
+        publish.reset();
+        status.textContent='';
+        document.getElementById('composer').open=false;
+        load();
+      }catch(error){status.textContent=error.message}
+      finally{button.disabled=false}
+    };
+    function removeButton(post){
+      var button=document.createElement('button');
+      button.type='button';
+      button.className='community-remove';
+      button.textContent='删除';
+      button.onclick=async function(){
+        if(!confirm('删除这条动态和全部留言？'))return;
+        button.disabled=true;
+        try{await send('posts/delete',{id:post.id});load()}
+        catch(error){alert(error.message);button.disabled=false}
+      };
+      return button;
+    }
     function comment(post){
       var form=document.createElement('form'),input=document.createElement('textarea'),button=document.createElement('button'),status=document.createElement('span');
       form.className='community-form';input.maxLength=500;input.required=true;input.placeholder='写下你的感受（最多 500 字）';button.type='submit';button.textContent='发布评论';status.className='community-status';form.append(input,button,status);
-      form.onsubmit=function(event){event.preventDefault();var value=input.value.trim(),displayId=readId();if(!value)return;if(!displayId){status.textContent='请先设置你的广场 ID。';return}button.disabled=true;status.textContent='正在发布…';fetch('/api/community/comments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({postId:post.id,body:value,displayId:displayId})}).then(function(response){if(!response.ok)return response.json().then(function(data){throw new Error(data.message||'发布失败')});return response.json()}).then(function(){input.value='';status.textContent='已发布。';load()}).catch(function(error){status.textContent=error.message||'发布失败，请确认阅读卡仍有效后重试。'}).finally(function(){button.disabled=false})};return form;
+      form.onsubmit=function(event){event.preventDefault();var value=input.value.trim(),displayId=nickname();if(!value)return;if(!displayId){status.textContent='请先设置匿名昵称。';return}button.disabled=true;status.textContent='正在发布…';fetch('/api/community/comments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({postId:post.id,body:value,displayId:displayId})}).then(function(response){if(!response.ok)return response.json().then(function(data){throw new Error(data.message||'发布失败')});return response.json()}).then(function(){input.value='';status.textContent='已发布。';load()}).catch(function(error){status.textContent=error.message||'发布失败，请确认卡密仍有效后重试。'}).finally(function(){button.disabled=false})};return form;
     }
     function load(){
       fetch('/api/community',{cache:'no-store'}).then(function(response){if(!response.ok)throw Error();return response.json()}).then(function(data){
         var posts=Array.isArray(data.items)?data.items:[];list.replaceChildren();posts.forEach(function(post){
           var card=document.createElement('article'),title=document.createElement('h2'),time=document.createElement('time'),body=document.createElement('p'),comments=document.createElement('section'),commentsTitle=document.createElement('strong');
-          card.className='community-post';title.textContent=post.title||'木木有话说';time.textContent=formatTime(post.created_at);body.className='community-post-body';body.textContent=post.body||'';card.append(title,time);
+          card.className='community-post';title.textContent=post.title||'木木有话说';time.textContent=(post.display_id?'会员 · '+post.display_id:'木木 · 管理员')+' · '+new Date(post.created_at).toLocaleString('zh-CN');if(post.mine)card.appendChild(removeButton(post));body.className='community-post-body';body.textContent=post.body||'';card.append(title,time);
           if(post.image_url){var image=document.createElement('img');image.className='community-image';image.src=post.image_url;image.alt='动态配图';image.loading='lazy';image.decoding='async';card.appendChild(image)}card.appendChild(body);
           comments.className='community-comments';commentsTitle.className='community-comments-title';commentsTitle.textContent='会员留言 '+((post.comments||[]).length)+' 条';comments.appendChild(commentsTitle);
-          (post.comments||[]).forEach(function(item){var row=document.createElement('article'),text=document.createElement('p'),date=document.createElement('time');row.className='community-comment';text.textContent=(item.display_id||'旧读者')+'：'+(item.body||'');date.textContent=formatTime(item.created_at);row.append(text,date);comments.appendChild(row)});
+          (post.comments||[]).forEach(function(item){var row=document.createElement('article'),text=document.createElement('p'),date=document.createElement('time');row.className='community-comment';text.textContent=(item.display_id||'旧读者')+'：'+(item.body||'');date.textContent=new Date(item.created_at).toLocaleString('zh-CN');row.append(text,date);comments.appendChild(row)});
           comments.appendChild(comment(post));card.appendChild(comments);list.appendChild(card);
-        });if(!posts.length)note('木木还没有发布动态，过一会儿再来看看吧。');
+        });if(!posts.length)note('还没有动态，来分享第一本喜欢的书吧。');
       }).catch(function(){note('动态暂时加载失败，请确认卡密仍有效后刷新重试。')});
     }
     load();
   })();
   </script>
-  <script src="../site-preferences.js?v=20261121-xhs-direct-6tv9L6vuINX"></script>
+  <script src="../site-preferences.js?v=20261220-text"></script>
 </body>
 </html>
