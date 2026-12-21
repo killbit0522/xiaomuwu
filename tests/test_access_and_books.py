@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 
-from scripts.server import LibraryHandler, migrate_community_posts
+from scripts.server import LibraryHandler, migrate_community_posts, migrate_comment_replies
 
 
 class BookAccessIntegrationTests(unittest.TestCase):
@@ -67,6 +67,7 @@ class BookAccessIntegrationTests(unittest.TestCase):
             db.execute("CREATE TABLE community_posts(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
             migrate_community_posts(db)
             db.execute("CREATE TABLE community_comments(id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, body TEXT NOT NULL, visitor TEXT NOT NULL DEFAULT '', display_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
+            migrate_comment_replies(db)
             db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("CREATE TABLE reader_positions(device TEXT,book TEXT,state TEXT,updated INTEGER,PRIMARY KEY(device,book))")
             db.execute("CREATE TABLE reader_shelves(device_key TEXT PRIMARY KEY, books_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)")
@@ -167,7 +168,19 @@ class BookAccessIntegrationTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertFalse(items[0]["mine"])
         self.assertNotIn("owner", items[0])
-        send(download, "comments", {"postId": created["id"], "body": "晚安", "displayId": "冬日"})
+        first = send(download, "comments", {"postId": created["id"], "body": "晚安", "displayId": "冬日"})
+        reply = {"postId": created["id"], "body": "好梦", "displayId": "春天", "replyTo": first["id"]}
+        second = send(reader, "comments", reply)
+        self.assertEqual(second["item"]["reply_name"], "冬日")
+        send(download, "comments", dict(reply, replyTo=second["id"], displayId="冬日", body="谢谢"))
+        with reader.open(self.base + "/api/community") as response:
+            comments = json.load(response)["items"][0]["comments"]
+        self.assertEqual(comments[-1]["reply_excerpt"], "好梦")
+        self.assertNotIn("visitor", comments[-1])
+        other = send(reader, "posts", dict(post, title="新动态"))
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            send(reader, "comments", dict(reply, postId=other["id"]))
+        self.assertEqual(error.exception.code, 404)
         with self.assertRaises(urllib.error.HTTPError) as error:
             send(reader, "posts/delete", created)
         self.assertEqual(error.exception.code, 403)

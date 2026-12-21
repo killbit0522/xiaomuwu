@@ -145,7 +145,8 @@
           var commentRow = document.createElement('div'), commentText = document.createElement('p');
           var commentDate = document.createElement('span'), commentDelete = document.createElement('button');
           commentRow.className = 'item';
-          commentText.textContent = '会员：' + (comment.display_id || '读者') + '：' + (comment.body || '');
+          var reply = comment.reply_to ? ' 回复 ' + (comment.reply_name || '已删除的留言') : '';
+          commentText.textContent = '会员：' + (comment.display_id || '读者') + reply + '：' + (comment.body || '');
           commentDate.className = 'muted';
           commentDate.textContent = time(comment.created_at);
           commentDelete.type = 'button';

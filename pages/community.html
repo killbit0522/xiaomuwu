@@ -36,6 +36,12 @@
     .community-form textarea[name=body] {min-height:132px}
     .community-remove {float:right;border:0;background:transparent;color:inherit;text-decoration:underline;padding:4px 8px}
     .community-list {margin-top:18px}
+    .comment-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .comment-actions button,.community-form .cancel-reply{background:none;color:inherit;border:0;padding:8px;cursor:pointer}
+    .reply-quote{margin:6px 0;padding:6px 12px;border-left:3px solid #aa8793;background:#a890981c;font-size:.92em;white-space:pre-wrap;overflow-wrap:anywhere}
+    .community-form .comment-actions{justify-content:flex-start}
+    .community-comment{scroll-margin:20px}
+    .community-form[hidden]{display:none!important}
   </style>
 </head>
 <body>
@@ -108,10 +114,91 @@
       };
       return button;
     }
-    function comment(post){
-      var form=document.createElement('form'),input=document.createElement('textarea'),button=document.createElement('button'),status=document.createElement('span');
-      form.className='community-form';input.maxLength=500;input.required=true;input.placeholder='写下你的感受（最多 500 字）';button.type='submit';button.textContent='发布评论';status.className='community-status';form.append(input,button,status);
-      form.onsubmit=function(event){event.preventDefault();var value=input.value.trim(),displayId=nickname();if(!value)return;if(!displayId){status.textContent='请先设置匿名昵称。';return}button.disabled=true;status.textContent='正在发布…';fetch('/api/community/comments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({postId:post.id,body:value,displayId:displayId})}).then(function(response){if(!response.ok)return response.json().then(function(data){throw new Error(data.message||'发布失败')});return response.json()}).then(function(){input.value='';status.textContent='已发布。';load()}).catch(function(error){status.textContent=error.message||'发布失败，请确认卡密仍有效后重试。'}).finally(function(){button.disabled=false})};return form;
+    function renderComments(post,section,heading){
+      var items=post.comments||[];
+      var mainForm=editor(null);
+      function updateCount(){
+        heading.textContent='会员留言 '+items.length+' 条';
+      }
+      function editor(parent){
+        var form=document.createElement('form');
+        form.className='community-form';
+        var input=document.createElement('textarea');
+        input.maxLength=500;
+        input.required=true;
+        input.placeholder=parent?'回复 '+parent.display_id+'（最多 500 字）':'写下你的感受（最多 500 字）';
+        input.setAttribute('aria-label',input.placeholder);
+        var actions=document.createElement('div');
+        actions.className='comment-actions';
+        var submit=document.createElement('button');
+        submit.type='submit';
+        submit.textContent=parent?'发送回复':'发布评论';
+        var status=document.createElement('span');
+        status.className='community-status';
+        status.setAttribute('role','status');
+        actions.appendChild(submit);
+        if(parent){
+          var cancel=document.createElement('button');
+          cancel.className='cancel-reply';
+          cancel.type='button';
+          cancel.textContent='取消回复';
+          cancel.onclick=function(){form.hidden=true};
+          actions.appendChild(cancel);
+        }
+        form.append(input,actions,status);
+        form.onsubmit=async function(event){
+          event.preventDefault();
+          var value=input.value.trim(),displayId=nickname();
+          if(!value||submit.disabled)return;
+          submit.disabled=input.disabled=true;
+          status.textContent='正在发布…';
+          try{
+            var result=await send('comments',{postId:post.id,body:value,displayId:displayId,replyTo:parent?parent.id:null});
+            if(!result.item){load();return}
+            items.push(result.item);
+            var row=appendComment(result.item);
+            updateCount();
+            input.value='';
+            status.textContent='';
+            if(parent)form.hidden=true;
+            row.scrollIntoView({block:'center'});
+          }catch(error){status.textContent=error.message||'发布失败，请稍后重试。'}
+          finally{submit.disabled=input.disabled=false}
+        };
+        return form;
+      }
+      function appendComment(item){
+        var row=document.createElement('article');
+        row.className='community-comment';
+        if(item.reply_to){
+          var quote=document.createElement('blockquote');
+          quote.className='reply-quote';
+          quote.textContent=item.reply_excerpt==null?'原留言已删除':'回复 '+(item.reply_name||'旧读者')+'：'+item.reply_excerpt;
+          row.appendChild(quote);
+        }
+        var text=document.createElement('p');
+        text.textContent=(item.display_id||'旧读者')+'：'+item.body;
+        var actions=document.createElement('div');
+        actions.className='comment-actions';
+        var date=document.createElement('time');
+        date.textContent=new Date(item.created_at).toLocaleString('zh-CN');
+        var reply=document.createElement('button'),form;
+        reply.type='button';
+        reply.textContent='回复';
+        reply.setAttribute('aria-label','回复 '+item.display_id);
+        reply.onclick=function(){
+          if(!form){form=editor(item);row.appendChild(form)}
+          form.hidden=false;
+          form.querySelector('textarea').focus();
+        };
+        actions.append(date,reply);
+        row.append(text,actions);
+        section.insertBefore(row,mainForm);
+        return row;
+      }
+      section.appendChild(mainForm);
+      items.forEach(appendComment);
+      updateCount();
     }
     function load(){
       fetch('/api/community',{cache:'no-store'}).then(function(response){if(!response.ok)throw Error();return response.json()}).then(function(data){
@@ -120,8 +207,8 @@
           card.className='community-post';title.textContent=post.title||'木木有话说';time.textContent=(post.display_id?'会员 · '+post.display_id:'木木 · 管理员')+' · '+new Date(post.created_at).toLocaleString('zh-CN');if(post.mine)card.appendChild(removeButton(post));body.className='community-post-body';body.textContent=post.body||'';card.append(title,time);
           if(post.image_url){var image=document.createElement('img');image.className='community-image';image.src=post.image_url;image.alt='动态配图';image.loading='lazy';image.decoding='async';card.appendChild(image)}card.appendChild(body);
           comments.className='community-comments';commentsTitle.className='community-comments-title';commentsTitle.textContent='会员留言 '+((post.comments||[]).length)+' 条';comments.appendChild(commentsTitle);
-          (post.comments||[]).forEach(function(item){var row=document.createElement('article'),text=document.createElement('p'),date=document.createElement('time');row.className='community-comment';text.textContent=(item.display_id||'旧读者')+'：'+(item.body||'');date.textContent=new Date(item.created_at).toLocaleString('zh-CN');row.append(text,date);comments.appendChild(row)});
-          comments.appendChild(comment(post));card.appendChild(comments);list.appendChild(card);
+          renderComments(post,comments,commentsTitle);
+          card.appendChild(comments);list.appendChild(card);
         });if(!posts.length)note('还没有动态，来分享第一本喜欢的书吧。');
       }).catch(function(){note('动态暂时加载失败，请确认卡密仍有效后刷新重试。')});
     }

@@ -32,6 +32,13 @@ except ImportError:
     import online_library
 
 
+def migrate_comment_replies(db):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(community_comments)")}
+    if "reply_to" not in columns:
+        db.execute("ALTER TABLE community_comments ADD COLUMN reply_to INTEGER")
+    db.execute("CREATE INDEX IF NOT EXISTS community_reply ON community_comments(reply_to)")
+
+
 def migrate_community_posts(db):
     columns = {row[1] for row in db.execute("PRAGMA table_info(community_posts)")}
     for column in ("display_id", "owner"):
@@ -968,6 +975,10 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"ok": True, "id": cursor.lastrowid})
             return
         if api_path == "/api/community/comments":
+            reply_to = payload.get("replyTo")
+            if reply_to is not None and (type(reply_to) is not int or not 0 < reply_to < 2**63):
+                self.send_json(400, {"ok": False, "message": "请选择有效留言"})
+                return
             try:
                 post_id = int(payload.get("postId", 0))
             except (TypeError, ValueError):
@@ -981,13 +992,29 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             token = self.download_session()
             visitor = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16] if token else "admin"
             with open_database(self.db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
                 exists = db.execute("SELECT 1 FROM community_posts WHERE id=?", (post_id,)).fetchone()
                 if not exists: self.send_json(404, {"ok": False, "message": "这条动态已不存在"}); return
+                parent = None
+                if reply_to is not None:
+                    parent = db.execute(
+                        "SELECT display_id,substr(body,1,60) FROM community_comments WHERE id=? AND post_id=?",
+                        (reply_to, post_id)
+                    ).fetchone()
+                    if not parent:
+                        self.send_json(404, {"ok": False, "message": "原留言已不存在，请取消回复或刷新页面。"})
+                        return
                 cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
                 recent_comments = db.execute("SELECT COUNT(*) FROM community_comments WHERE visitor=? AND created_at>=?", (visitor, cutoff)).fetchone()[0]
                 if recent_comments >= 20: self.send_json(429, {"ok": False, "message": "留言太频繁，请稍后再试"}); return
-                cursor = db.execute("INSERT INTO community_comments(post_id,body,visitor,display_id,created_at) VALUES(?,?,?,?,?)", (post_id, body, visitor, display_id, datetime.now(timezone.utc).isoformat()))
-            self.send_json(200, {"ok": True, "id": cursor.lastrowid}); return
+                created_at = datetime.now(timezone.utc).isoformat()
+                cursor = db.execute(
+                    "INSERT INTO community_comments(post_id,body,visitor,display_id,created_at,reply_to) VALUES(?,?,?,?,?,?)",
+                    (post_id, body, visitor, display_id, created_at, reply_to))
+            item = {"id": cursor.lastrowid, "body": body, "display_id": display_id, "created_at": created_at,
+                    "reply_to": reply_to, "reply_name": parent[0] if parent else None,
+                    "reply_excerpt": parent[1] if parent else None}
+            self.send_json(200, {"ok": True, "id": cursor.lastrowid, "item": item}); return
         if api_path in ("/api/admin/community/posts/delete", "/api/community/posts/delete"):
             admin_delete = api_path == "/api/admin/community/posts/delete"
             if admin_delete and not self.has_admin_access(): self.send_json(403, {"ok": False}); return
@@ -1016,6 +1043,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             except (TypeError, ValueError): comment_id = 0
             if comment_id < 1: self.send_json(400, {"ok": False}); return
             with open_database(self.db_path) as db:
+                db.execute("UPDATE community_comments SET reply_to=-1 WHERE reply_to=?", (comment_id,))
                 deleted = db.execute("DELETE FROM community_comments WHERE id=?", (comment_id,)).rowcount
             self.send_json(200, {"ok": True, "deleted": deleted}); return
         if api_path == "/api/admin/messages/delete":
@@ -1201,7 +1229,13 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 comments_by_post = {post_id: [] for post_id in post_ids}
                 if post_ids:
                     for post_id in post_ids:
-                        rows = db.execute("SELECT id,post_id,body,visitor,display_id,created_at FROM community_comments WHERE post_id=? ORDER BY id DESC LIMIT 50", (post_id,))
+                        rows = db.execute("""
+                            SELECT c.id,c.post_id,c.body,c.visitor,c.display_id,c.created_at,c.reply_to,
+                                   parent.display_id AS reply_name, substr(parent.body,1,60) AS reply_excerpt
+                            FROM community_comments c LEFT JOIN community_comments parent
+                              ON parent.id=c.reply_to AND parent.post_id=c.post_id
+                            WHERE c.post_id=? ORDER BY c.id DESC LIMIT 50
+                        """, (post_id,))
                         comments = list(reversed([dict(row) for row in rows]))
                         for comment in comments:
                             comment["display_id"] = comment["display_id"] or ("读者" + str(comment.get("visitor", ""))[:4])
@@ -1792,6 +1826,7 @@ def main():
         comment_columns = {row[1] for row in db.execute("PRAGMA table_info(community_comments)")}
         if "display_id" not in comment_columns: db.execute("ALTER TABLE community_comments ADD COLUMN display_id TEXT NOT NULL DEFAULT ''")
         db.execute("CREATE INDEX IF NOT EXISTS community_comments_post_id ON community_comments(post_id, id)")
+        migrate_comment_replies(db)
         db.execute("CREATE TABLE IF NOT EXISTS access_cards(id INTEGER PRIMARY KEY, code TEXT UNIQUE, download_limit INTEGER NOT NULL, remaining INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS download_sessions(token TEXT PRIMARY KEY, card_id INTEGER NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, FOREIGN KEY(card_id) REFERENCES access_cards(id))")
         db.execute("CREATE TABLE IF NOT EXISTS download_reservations(id INTEGER PRIMARY KEY, card_id INTEGER NOT NULL, token TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(card_id) REFERENCES access_cards(id))")
